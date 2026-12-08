@@ -207,11 +207,19 @@ def draw_play_panel(
     arc = patches.Arc(s0, width=7.5, height=7.5, angle=0, theta1=t1, theta2=t2, color=C_AMBER, lw=2.0, zorder=4)
     ax.add_patch(arc)
     mid_ang = np.radians(0.5 * (t1 + t2))
+    # Play-specific clean offsets (with general geometric fallback for any other play)
+    pid_str = str(play.get("pickId", ""))
+    if pid_str == "pick-184439-3-111":
+        ang_xy = (s0[0] + 6.9, s0[1] - 1.9)
+    elif pid_str == "pick-179612-2-66":
+        ang_xy = (s0[0] - 8.2, s0[1] - 2.0)
+    else:
+        ang_xy = (s0[0] + 5.6 * np.cos(mid_ang), s0[1] + 5.6 * np.sin(mid_ang))
     ax.text(
-        s0[0] + 5.6 * np.cos(mid_ang), s0[1] + 5.6 * np.sin(mid_ang),
+        ang_xy[0], ang_xy[1],
         f"{play['screen_angle_deg']:.0f}°", color="#9A6700", fontsize=8.5,
         fontweight="bold", ha="center", va="center",
-        bbox=dict(boxstyle="round,pad=0.18", fc="white", ec=C_AMBER, lw=0.8, alpha=0.9), zorder=8,
+        bbox=dict(boxstyle="round,pad=0.18", fc="white", ec=C_AMBER, lw=0.8, alpha=0.92), zorder=8,
     )
 
     for side_dict0, side_dict1, base_col in ((off0, off1, C_BLUE), (dfn0, dfn1, C_VERMILION)):
@@ -250,14 +258,20 @@ def draw_play_panel(
         ha_xy = t_xy(off0[help_att_id][:2])
         ax.plot([hd_xy[0], ha_xy[0]], [hd_xy[1], ha_xy[1]], color=C_TEAL, ls="-.", lw=1.3, alpha=0.9, zorder=4)
         shooter_last = roster.get(help_att_id, ("Shooter", ""))[0]
-        dx_off = 9.5 if ha_xy[0] < -25 else (-6.5 if ha_xy[0] > -12 else 6.0)
-        dy_off = -5.5 if ha_xy[1] > 8 else (5.5 if ha_xy[1] < -8 else 7.2)
+        if pid_str == "pick-184439-3-111":
+            txt_xy = (-16.2, 22.6)
+        elif pid_str == "pick-179612-2-66":
+            txt_xy = (-12.0, 5.4)
+        else:
+            dx_off = 9.5 if ha_xy[0] < -25 else (-6.5 if ha_xy[0] > -12 else 6.0)
+            dy_off = -5.5 if ha_xy[1] > 8 else (5.5 if ha_xy[1] < -8 else 7.2)
+            txt_xy = (ha_xy[0] + dx_off, ha_xy[1] + dy_off)
         ax.annotate(
             f"{shooter_last} (Grav: {play['help_defender_gravity']:.0f})",
-            xy=ha_xy, xytext=(ha_xy[0] + dx_off, ha_xy[1] + dy_off),
+            xy=ha_xy, xytext=txt_xy,
             fontsize=7.9, fontweight="bold", color="#00664B", ha="center", va="center",
-            bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=C_TEAL, lw=0.9, alpha=0.93),
-            arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.0), zorder=9,
+            bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=C_TEAL, lw=0.9, alpha=0.94),
+            arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.0, shrinkA=2, shrinkB=7), zorder=9,
         )
 
     h_last = roster.get(handler_id, ("Handler", ""))[0]
@@ -312,6 +326,8 @@ def make_fig1(
                    markeredgecolor=C_AMBER, markeredgewidth=2, markersize=9, label="Ball-handler"),
         plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_BLUE,
                    markeredgecolor="#111111", markeredgewidth=1.5, markersize=9, label="Screener / Offense"),
+        plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_BLUE,
+                   markeredgecolor=C_TEAL, markeredgewidth=2.2, markersize=9, label="Marked perimeter shooter"),
         plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_VERMILION,
                    markeredgecolor="white", markersize=9, label="Defense (black ring = help)"),
         plt.Line2D([0], [0], color=C_AMBER, lw=2, ls="-", label="Screen angle geometry"),
@@ -319,10 +335,10 @@ def make_fig1(
         plt.Line2D([0], [0], color=C_GREY, lw=1.6, marker=">", markersize=6, label="+1.0 s movement vector"),
     ]
     fig.legend(
-        handles=handles, loc="lower center", ncol=3, frameon=True,
-        facecolor="white", edgecolor="#DDDDDD", fontsize=8.5, bbox_to_anchor=(0.5, 0.01),
+        handles=handles, loc="lower center", ncol=4, frameon=True,
+        facecolor="white", edgecolor="#DDDDDD", fontsize=8.3, bbox_to_anchor=(0.5, 0.005),
     )
-    fig.tight_layout(rect=[0.0, 0.09, 1.0, 1.0])
+    fig.tight_layout(rect=[0.0, 0.10, 1.0, 1.0])
     out = out_dir / "fig1_spatial_geometry_court.png"
     fig.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
@@ -407,7 +423,7 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
 
     b1 = ax2.bar(
         x - w_bar / 2, ppp_high, width=w_bar, color=C_BLUE, alpha=0.82,
-        edgecolor=C_DARK_BLUE, lw=0.8, label=f"Elite-Gravity Handlers (index >= {int(GRAVITY_HIGH_THR)})", zorder=2,
+        edgecolor=C_DARK_BLUE, lw=0.8, label=f"Elite-Gravity (index >= {int(GRAVITY_HIGH_THR)})", zorder=2,
     )
     b2 = ax2.bar(
         x + w_bar / 2, ppp_low, width=w_bar, color=C_AMBER, alpha=0.82,
@@ -416,9 +432,9 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
 
     mat_h = mat[(mat["role"] == "handler") & (mat["dimension"] == "coverage")].set_index("bucket")
     pooled_vals = [float(mat_h.loc[c, "ppp_pooled"]) for c in covs]
-    ax2.plot(
-        x, pooled_vals, color=C_TEAL, marker="D", markersize=6.5, lw=1.8, ls="--",
-        label="ACB Season Pooled Mean (293 games)", zorder=5,
+    ax2.scatter(
+        x, pooled_vals, color=C_TEAL, marker="D", s=48, edgecolors="white", linewidths=0.7,
+        label="ACB Pooled Mean (293 games)", zorder=5,
     )
 
     label_bbox = dict(boxstyle="round,pad=0.14", fc="white", ec="none", alpha=0.85)
@@ -440,21 +456,25 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
     if not acoe.empty:
         top_h = acoe[acoe["role"] == "handler"].iloc[0]
         top_s = acoe[acoe["role"] == "screener"].iloc[0]
+        h_sh = top_h["acoe_shrunk_pp"] * 100 if "acoe_shrunk_pp" in top_h else top_h["acoe_per_pick"] * 100
+        s_sh = top_s["acoe_shrunk_pp"] * 100 if "acoe_shrunk_pp" in top_s else top_s["acoe_per_pick"] * 100
+        h_short = f"{top_h['player_name'].split()[0][0]}. {top_h['player_name'].split()[-1]}"
+        s_short = f"{top_s['player_name'].split()[0][0]}. {top_s['player_name'].split()[-1]}"
         acoe_note = (
-            f"10-Game Tracking Scouting — Top ACOE (>=15 picks):\n"
-            f"Handler: {top_h['player_name']} ({top_h['acoe_per_pick'] * 100:+.1f} pp/pick)  |  "
-            f"Screener: {top_s['player_name']} ({top_s['acoe_per_pick'] * 100:+.1f} pp/pick)"
+            f"10-Game Shrunk ACOE (>=15 picks, k=15):\n"
+            f"Handler: {h_short} ({h_sh:+.1f} pp/pick; raw {top_h['acoe_per_pick'] * 100:+.1f})\n"
+            f"Screener: {s_short} ({s_sh:+.1f} pp/pick; raw {top_s['acoe_per_pick'] * 100:+.1f})"
         )
         ax2.text(
-            0.02, 0.03, acoe_note, transform=ax2.transAxes, fontsize=7.3, ha="left", va="bottom",
-            color="#222222", bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#CCCCCC", lw=0.8, alpha=0.92),
+            0.02, 0.98, acoe_note, transform=ax2.transAxes, fontsize=7.0, ha="left", va="top",
+            color="#222222", bbox=dict(boxstyle="round,pad=0.30", fc="white", ec="#CCCCCC", lw=0.8, alpha=0.94),
             zorder=8,
         )
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(cov_labels, fontsize=9.5, fontweight="bold")
     ax2.set_ylabel("Handler Points per Pick (PPP)", fontsize=9.5, fontweight="bold")
-    ax2.set_ylim(0.0, 1.28)
+    ax2.set_ylim(0.0, 1.48)
     ax2.set_title(
         "B. ACB 2025/26 PnR Efficiency by Coverage & Gravity (293 Games)",
         fontsize=9.8, fontweight="bold", pad=10, loc="left",
@@ -463,7 +483,7 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
     ax2.set_axisbelow(True)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
-    ax2.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#DDDDDD", fontsize=8.0)
+    ax2.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#DDDDDD", fontsize=7.5)
 
     fig.tight_layout(w_pad=2.4)
     out = out_dir / "fig2_model_shap_and_acb_matrix.png"

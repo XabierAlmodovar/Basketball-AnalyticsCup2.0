@@ -43,6 +43,7 @@ MAX_INVOLVED_ERR = 4.0
 TARGET = "is_advantage_created"
 MAIN_COVERAGES = ["over", "under", "switch"]
 MIN_ACOE_PICKS = 15
+ACOE_SHRINK_K = 15.0
 
 # Strictly ex-ante features (measured at or before t = 0 s; zero post-pick leakage)
 NUM_FEATURES = [
@@ -171,6 +172,7 @@ def fit_xpnr_model(
 
     oof_lr = np.zeros(len(df), dtype=float)
     oof_lgb = np.zeros(len(df), dtype=float)
+    oof_base = np.zeros(len(df), dtype=float)
 
     pre_full = make_preprocessor(num_f, cat_f, scale_numeric=True)
     pre_full.fit(X)
@@ -184,6 +186,7 @@ def fit_xpnr_model(
     for tr_idx, va_idx in gkf.split(X, y, groups):
         X_tr, y_tr = X.iloc[tr_idx], y[tr_idx]
         X_va = X.iloc[va_idx]
+        oof_base[va_idx] = float(np.mean(y_tr))
 
         # Model 1: Regularized Logistic Regression
         pre_lr = make_preprocessor(num_f, cat_f, scale_numeric=True)
@@ -228,14 +231,19 @@ def fit_xpnr_model(
                 X_trans_lgb_oof.iloc[va_idx, X_trans_lgb_oof.columns.get_loc(col)] = X_va_lgb[:, j]
 
     metrics = {}
-    for name, probs in [("LogisticRegression", oof_lr), ("LGBMClassifier", oof_lgb)]:
+    for name, probs in [
+        ("ConstantBaseline", oof_base),
+        ("LogisticRegression", oof_lr),
+        ("LGBMClassifier", oof_lgb),
+    ]:
         metrics[name] = {
             "roc_auc": float(roc_auc_score(y, probs)),
             "brier": float(brier_score_loss(y, probs)),
             "log_loss": float(log_loss(y, probs)),
         }
 
-    best_name = max(metrics, key=lambda m: (metrics[m]["roc_auc"], -metrics[m]["brier"]))
+    candidates = ["LogisticRegression", "LGBMClassifier"]
+    best_name = max(candidates, key=lambda m: (metrics[m]["roc_auc"], -metrics[m]["brier"]))
     if best_name == "LGBMClassifier":
         best_probs, best_shap, best_X = oof_lgb, shap_lgb_oof, X_trans_lgb_oof
     else:
@@ -277,8 +285,13 @@ def build_acoe_rankings(
     alias_path: Path = ALIAS_PATH,
     agg_clean_path: Path = AGG_CLEAN_PATH,
     min_picks: int = MIN_ACOE_PICKS,
+    shrink_k: float = ACOE_SHRINK_K,
 ) -> pd.DataFrame:
-    """Compute Advantage Created Over Expected (ACOE = actual - xPnR_advantage_prob) by handler & screener."""
+    """Compute Advantage Created Over Expected (ACOE = actual - xPnR_advantage_prob) by handler & screener.
+
+    Adds Bayesian sample-size shrinkage `acoe_shrunk_pp = acoe_per_pick * (picks / (picks + shrink_k))`
+    and sorts exploratory rankings by `acoe_shrunk_pp` to penalize small samples while keeping raw values.
+    """
     amap = {}
     if alias_path.exists():
         al = pd.read_csv(alias_path)
@@ -308,6 +321,7 @@ def build_acoe_rankings(
             )
         )
         g = g[g["picks"] >= min_picks].copy()
+        g["acoe_shrunk_pp"] = g["acoe_per_pick"] * (g["picks"] / (g["picks"] + shrink_k))
         g["role"] = role
         g["player_name"] = g["canonical_player_id"].map(lambda x: nmap.get(x, str(x)))
         g["team_name"] = g["canonical_player_id"].map(lambda x: tmap.get(x, ""))
@@ -316,11 +330,11 @@ def build_acoe_rankings(
 
     cols = [
         "role", "canonical_player_id", "player_name", "team_name", "picks",
-        "actual_adv_rate", "expected_adv_rate", "acoe_per_pick", "acoe_total",
-        "pts_per_pick", "shooter_gravity_index",
+        "actual_adv_rate", "expected_adv_rate", "acoe_per_pick", "acoe_shrunk_pp",
+        "acoe_total", "pts_per_pick", "shooter_gravity_index",
     ]
     out = pd.concat(frames, ignore_index=True)[cols]
-    return out.sort_values(["role", "acoe_per_pick"], ascending=[True, False]).reset_index(drop=True)
+    return out.sort_values(["role", "acoe_shrunk_pp"], ascending=[True, False]).reset_index(drop=True)
 
 
 def main(
@@ -348,10 +362,10 @@ def main(
     print(shap_df.head(10).round(4).to_string(index=False))
 
     for role in ("handler", "screener"):
-        print(f"\n== Top-5 {role.upper()} ACOE (Advantage Created Over Expected, >= {MIN_ACOE_PICKS} picks) ==")
+        print(f"\n== Top-5 {role.upper()} ACOE (Shrunk Bayesian Ranking, >= {MIN_ACOE_PICKS} picks, k={int(ACOE_SHRINK_K)}) ==")
         sub = acoe_df[acoe_df["role"] == role].head(5)
         print(
-            sub[["player_name", "team_name", "picks", "actual_adv_rate", "expected_adv_rate", "acoe_per_pick", "acoe_total"]]
+            sub[["player_name", "team_name", "picks", "actual_adv_rate", "expected_adv_rate", "acoe_per_pick", "acoe_shrunk_pp", "acoe_total"]]
             .round(3).to_string(index=False)
         )
 

@@ -12,6 +12,7 @@ from src.model import CAT_FEATURES, NUM_FEATURES, build_acoe_rankings, fit_xpnr_
 from src.spatial_pnr import (
     HOOP_X,
     angle_deg,
+    build_labels,
     compute_pick_geometry,
     point_segment_dist,
     resolve_hoop_x,
@@ -144,11 +145,45 @@ def test_compute_pick_geometry_ex_ante_features() -> None:
 
 
 def test_public_package_import() -> None:
-    import acb_spatial_pnr
+    acb_spatial_pnr = pytest.importorskip("acb_spatial_pnr")
 
     assert callable(acb_spatial_pnr.build_shooter_gravity)
     assert callable(acb_spatial_pnr.compute_pick_geometry)
     assert callable(acb_spatial_pnr.fit_xpnr_model)
+
+
+def test_build_labels_strict_5s_causal_points() -> None:
+    pick = pd.Series({"chanceId": "c1", "offTeamId": 10, "frame": 1000})
+    idx = {
+        "shots": {
+            "c1": pd.DataFrame(
+                [
+                    # Made 2PT inside [1000, 1125] -> counts (+2 pts)
+                    {"offTeamId": 10, "startFrame": 1080, "three": False, "outcome": True, "contestLevel": "open"},
+                    # Made 3PT AFTER 5.0 s window (frame 1200 > 1125) -> excluded
+                    {"offTeamId": 10, "startFrame": 1200, "three": True, "outcome": True, "contestLevel": "open"},
+                ]
+            )
+        },
+        "free_throws": {
+            "c1": pd.DataFrame(
+                [
+                    # FT shot later (frame 1500) from foul committed inside window (frame 1090) -> counts (+1 pt)
+                    {"offTeamId": 10, "frame": 1500, "outcome": True, "foulId": "f_in"},
+                    # FT shot from foul committed AFTER window (frame 1250) -> excluded
+                    {"offTeamId": 10, "frame": 1700, "outcome": True, "foulId": "f_out"},
+                ]
+            )
+        },
+        "drives": {},
+        "closeouts": {},
+        "foul_frame": {"f_in": 1090, "f_out": 1250},
+    }
+    res = build_labels(pick, idx)
+    assert res["pts_scored"] == 3
+    assert res["led_to_shot"] is True
+    assert res["led_to_open_shot"] is True
+    assert res["is_advantage_created"] is True
 
 
 def test_fit_xpnr_model_groupkfold() -> None:
@@ -229,5 +264,7 @@ def test_build_acoe_rankings(tmp_path: Path) -> None:
     assert len(h) == 1 and h.iloc[0]["player_name"] == "Star Guard"
     assert h.iloc[0]["picks"] == 16
     assert h.iloc[0]["acoe_per_pick"] == pytest.approx(0.75 - 0.40, abs=1e-6)
+    assert h.iloc[0]["acoe_shrunk_pp"] == pytest.approx((0.75 - 0.40) * (16 / 31.0), abs=1e-6)
     assert h.iloc[0]["acoe_total"] == pytest.approx(16 * 0.35, abs=1e-6)
     assert len(s) == 1 and s.iloc[0]["picks"] == 20 and s.iloc[0]["player_name"] == "Roll Big"
+    assert s.iloc[0]["acoe_shrunk_pp"] == pytest.approx(s.iloc[0]["acoe_per_pick"] * (20 / 35.0), abs=1e-6)

@@ -280,33 +280,48 @@ def compute_pick_geometry(
 
 # --------------------------------------------------------------------------- causal labels
 def build_labels(pick: pd.Series, idx: dict) -> dict:
-    """Causal outcome labels bounded to [pick.frame, pick.frame + 125] (5.0 s) within chanceId.
-    Points are computed exclusively from shots + free_throws."""
+    """Causal outcome labels bounded strictly to [pick.frame, pick.frame + 125] (5.0 s) within chanceId.
+
+    Points are computed exclusively from field goals attempted in [f, f + 125] plus free throws
+    derived from fouls committed inside [f, f + 125] (falling back to free-throw frame if foulId is missing).
+    """
     cid, team, f = pick["chanceId"], pick["offTeamId"], int(pick["frame"])
     f_end = f + ADV_WINDOW
     sh = idx["shots"].get(cid, pd.DataFrame())
     ft = idx["free_throws"].get(cid, pd.DataFrame())
     dr = idx["drives"].get(cid, pd.DataFrame())
     co = idx["closeouts"].get(cid, pd.DataFrame())
+    foul_frame = idx.get("foul_frame", {})
 
     if len(sh):
-        sh = sh[(sh["offTeamId"] == team) & (sh["startFrame"] >= f)]
+        sh_w = sh[(sh["offTeamId"] == team) & (sh["startFrame"] >= f) & (sh["startFrame"] <= f_end)]
+    else:
+        sh_w = sh
     if len(ft):
-        ft = ft[(ft["offTeamId"] == team) & (ft["frame"] >= f)]
-    sh_w = sh[sh["startFrame"] <= f_end] if len(sh) else sh
+        ft_team = ft[(ft["offTeamId"] == team) & (ft["frame"] >= f)]
+        if len(ft_team):
+            cause_f = ft_team.apply(
+                lambda r: foul_frame.get(r["foulId"], int(r["frame"])) if pd.notna(r.get("foulId")) else int(r["frame"]),
+                axis=1,
+            )
+            ft_w = ft_team[(cause_f >= f) & (cause_f <= f_end)]
+        else:
+            ft_w = ft_team
+    else:
+        ft_w = ft
     if len(dr):
         dr = dr[(dr["offTeamId"] == team) & (dr["startFrame"] >= f) & (dr["startFrame"] <= f_end)]
     if len(co):
         co = co[(co["offTeamId"] == team) & (co["startFrame"] >= f) & (co["startFrame"] <= f_end)]
 
     pts = 0
-    if len(sh):
-        made = sh[sh["outcome"] == True]
+    if len(sh_w):
+        made = sh_w[sh_w["outcome"] == True]
         pts += int(np.where(made["three"].astype(bool), 3, 2).sum())
-    if len(ft):
-        pts += int((ft["outcome"] == True).sum())
+    if len(ft_w):
+        pts += int((ft_w["outcome"] == True).sum())
 
-    led_shot = bool(len(sh))
+    led_shot = bool(len(sh_w))
     led_open = bool(len(sh_w) and sh_w["contestLevel"].isin(OPEN_LEVELS).any())
     led_drive = bool(len(dr))
     led_long = bool(len(co) and (co["startDistance"] > LONG_CLOSEOUT_FT).any())
@@ -339,6 +354,12 @@ def process_game(
         k: {cid: g for cid, g in ev[k].groupby("chanceId")} if len(ev[k]) else {}
         for k in ("shots", "free_throws", "drives", "closeouts")
     }
+    fouls_df = ev.get("fouls", pd.DataFrame())
+    idx["foul_frame"] = (
+        dict(zip(fouls_df["id"], fouls_df["frame"].astype(int)))
+        if len(fouls_df) and {"id", "frame"} <= set(fouls_df.columns)
+        else {}
+    )
 
     # Strictly causal frames: [f - APPROACH_WINDOW, f] (no future frames read)
     needed: set[int] = set()
