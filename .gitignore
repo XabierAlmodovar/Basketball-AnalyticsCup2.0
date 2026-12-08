@@ -1,0 +1,16 @@
+# Datos crudos de SkillCorner (prohibido subirlos al repo)
+data/matches/
+data/aggregates/
+data/player_id_aliases.csv
+data/matches.json
+*.jsonl
+*.jsonl.gz
+*.parquet
+
+# Entornos y cache de Python / Jupyter
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
