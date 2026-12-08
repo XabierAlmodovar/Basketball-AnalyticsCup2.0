@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acb-spatial-pnr"
+version = "0.2.0"
+description = "Ex-ante spatial pick-and-roll geometry, continuous perimeter gravity, and Advantage Created Over Expected (ACOE) for SkillCorner Basketball tracking data."
+readme = "README.md"
+license = { file = "LICENSE.md" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Xabier Almodovar" },
+    { name = "Unai Maguregui" },
+]
+keywords = ["basketball", "sports-analytics", "tracking-data", "pick-and-roll", "skillcorner", "pysport"]
+dependencies = [
+    "numpy>=2.0.0",
+    "pandas>=2.2.0",
+    "pyarrow>=17.0.0",
+    "scipy>=1.14.0",
+    "statsmodels>=0.14.0",
+    "scikit-learn>=1.5.0",
+    "lightgbm>=4.5.0",
+    "shap>=0.46.0",
+    "matplotlib>=3.9.0",
+    "mplbasketball>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[tool.setuptools]
+packages = ["acb_spatial_pnr"]
+package-dir = { acb_spatial_pnr = "src" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

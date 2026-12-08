@@ -33,6 +33,7 @@ EXPECTED_OUTPUTS = [
     PROCESSED_DIR / "picks_spatial_features.parquet",
     PROCESSED_DIR / "model_predictions.parquet",
     PROCESSED_DIR / "shap_summary.parquet",
+    PROCESSED_DIR / "acoe_rankings.parquet",
     OUTPUTS_DIR / "fig1_spatial_geometry_court.png",
     OUTPUTS_DIR / "fig2_model_shap_and_acb_matrix.png",
 ]
@@ -70,8 +71,10 @@ def verify_inputs() -> list[str]:
             missing_m = [r.name for r in req if not r.is_file()]
             raise FileNotFoundError(f"Incomplete match directory {gid}; missing: {missing_m}")
 
-    print(f"[OK] Verified input data: 3 season aggregate CSVs, player_id_aliases.csv, "
-          f"and {len(valid_games)} complete match directories.")
+    print(
+        f"[OK] Verified input data: 3 season aggregate CSVs, player_id_aliases.csv, "
+        f"and {len(valid_games)} complete match directories."
+    )
     return valid_games
 
 
@@ -84,7 +87,7 @@ def verify_outputs() -> None:
 def main() -> None:
     t_total = time.perf_counter()
     print("=" * 72)
-    print("SkillCorner x PySport Analytics Cup 2.0 — ACB 2025/26 PnR Pipeline")
+    print("SkillCorner x PySport Analytics Cup 2.0 — ACB 2025/26 Ex-Ante PnR Pipeline")
     print("=" * 72)
 
     verify_inputs()
@@ -92,10 +95,10 @@ def main() -> None:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
     stages = [
-        ("1. Season Aggregates & Shooter Gravity (src.aggregates)", aggregates.main),
-        ("2. Spatial PnR Feature Engineering (src.spatial_pnr)", spatial_pnr.main),
-        ("3. Statistical Tests, GroupKFold CV & SHAP (src.model)", model.main),
-        ("4. Publication Figures @ 300 DPI (src.viz)", viz.main),
+        ("1. Season Aggregates & Continuous Gravity (src.aggregates)", aggregates.main),
+        ("2. Strictly Ex-Ante Spatial PnR Features (src.spatial_pnr)", spatial_pnr.main),
+        ("3. Statistical Tests, GroupKFold, SHAP & ACOE (src.model)", model.main),
+        ("4. Publication Figures @ 300 DPI in English (src.viz)", viz.main),
     ]
 
     timings: list[tuple[str, float]] = []
@@ -116,8 +119,8 @@ def main() -> None:
     print("PIPELINE VERIFICATION SUMMARY")
     print("=" * 72)
     for label, dt in timings:
-        print(f"  {label:<56s} {dt:6.1f}s")
-    print(f"  {'TOTAL RUNTIME':<56s} {total_dt:6.1f}s")
+        print(f"  {label:<58s} {dt:6.1f}s")
+    print(f"  {'TOTAL RUNTIME':<58s} {total_dt:6.1f}s")
     print("\nGenerated artifacts:")
     for p in EXPECTED_OUTPUTS:
         size_kb = p.stat().st_size / 1024

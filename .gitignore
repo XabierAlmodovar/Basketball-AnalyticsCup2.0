@@ -1,4 +1,5 @@
-# Datos crudos de SkillCorner (prohibido subirlos al repo)
+# SkillCorner raw & processed data (prohibited from public repo)
+data/
 data/matches/
 data/aggregates/
 data/player_id_aliases.csv
@@ -7,12 +8,22 @@ data/matches.json
 *.jsonl.gz
 *.parquet
 
-# Entornos y cache de Python / Jupyter
+# Local exploratory & internal reports
+eda_acb.py
+eda_output.txt
+EDA_REPORT.md
+TECHNICAL_REPORT.md
+LEETE ESTO.md
+
+# Python packaging, environments & caches
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
 .ipynb_checkpoints/
 .venv/
 venv/
 .env
- 
-data/
+.DS_Store
