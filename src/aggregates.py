@@ -1,9 +1,11 @@
 """Clean season aggregates, continuous shooter gravity index, and PnR coverage matrix (ACB 2025/26).
 
 Inputs : data/aggregates/acb_{shots,drives,picks}aggregates_20252026.csv, data/player_id_aliases.csv
+         data/matches/{gameId}/{gameId}_dynamic_events.json (optional, for leave-10-games-out gravity)
 Outputs: data/processed/acb_clean_aggregates.parquet
          data/processed/acb_pnr_coverage_matrix.parquet
          data/processed/shooter_gravity.json
+         data/processed/shooter_gravity_lo10.json
 
 Usage: python -m src.aggregates
 """
@@ -18,6 +20,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 AGG_DIR = ROOT / "data" / "aggregates"
+MATCHES_DIR = ROOT / "data" / "matches"
 ALIAS_PATH = ROOT / "data" / "player_id_aliases.csv"
 OUT_DIR = ROOT / "data" / "processed"
 SEASON = "20252026"
@@ -33,7 +36,8 @@ IMPLIED_RE = {
 }
 
 PRIOR_OPEN3_ATT = 25.0      # Bayesian prior strength (pseudo-attempts) toward league open-3P%
-SHOOT_GATE_K = 15.0         # smooth shooting-presence gate k / (n + k) so 0-3PA bigs score ~0
+SHOOT_GATE_K = 15.0         # smooth shooting-presence gate n / (n + k) so 0-3PA bigs score 0.0
+GAMES_PRIOR = 5.0           # volume shrinkage denominator games_played + 5.0 for small-GP stability
 GRAVITY_W = {"volume_threat": 0.50, "accuracy": 0.35, "catch_shoot": 0.15}
 MIN_PICKS_ROLE = 50
 MIN_PICKS_CELL = 25
@@ -270,18 +274,22 @@ def build_shooter_gravity(
     shots_ps: pd.DataFrame,
     prior_attempts: float = PRIOR_OPEN3_ATT,
     gate_k: float = SHOOT_GATE_K,
+    games_prior: float = GAMES_PRIOR,
 ) -> pd.DataFrame:
     """Continuous 0-100 perimeter gravity index for ALL players with `games_played > 0`.
 
-    Eliminates artificial cutoff jumps (e.g. non-shooting centers defaulting to 50.0):
-      1. Bayesian-shrunk open/light 3P% toward league open-3P% (`prior_attempts=25`).
-      2. Expected open 3PM per game on a concave log scale: `log1p(three_pa_pg * open3_pct_shrunk)`.
-      3. Smooth shooting-presence gate `three_zone_att / (three_zone_att + gate_k)` applied to
-         shrunk accuracy and catch-and-shoot share so 0-3PA interiors score ~0.0 naturally.
+    Eliminates artificial cutoff jumps and small-sample game-count inflation:
+      1. Consistent `three_attempts` denominator throughout volume, accuracy, and shooting gate.
+      2. Bayesian-shrunk open/light 3P% toward league open-3P% (`prior_attempts=25`).
+      3. Game-shrunk 3PA/game `three_attempts / (games_played + games_prior)` (`games_prior=5.0`)
+         so 1-9 game samples do not artificially top the league, mapped on a concave `log1p` scale.
+      4. Smooth shooting-presence gate `three_attempts / (three_attempts + gate_k)` applied to
+         shrunk accuracy and catch-and-shoot share so 0-3PA interiors score 0.0 naturally.
     """
     d = shots_ps[shots_ps["games_played"] > 0].copy()
-    d["three_zone_att"] = d["zone_corner_3_attempts"] + d["zone_above_break_3_attempts"]
-    d["three_pa_pg"] = d["three_zone_att"] / d["games_played"]
+    d["three_attempts"] = d["three_attempts"].clip(lower=0)
+    d["three_pa_pg"] = d["three_attempts"] / d["games_played"]
+    d["three_pa_pg_shrunk"] = d["three_attempts"] / (d["games_played"] + games_prior)
 
     d["open3_att"] = (d["three_attempts"] - d["contested_three_attempts"]).clip(lower=0)
     d["open3_made"] = (d["three_mades"] - d["contested_three_mades"]).clip(lower=0)
@@ -290,11 +298,11 @@ def build_shooter_gravity(
     tot_open_att = float(d["open3_att"].sum())
     lg_open3 = float(d["open3_made"].sum()) / tot_open_att if tot_open_att > 0 else 0.35
     d["open3_pct_shrunk"] = (d["open3_made"] + prior_attempts * lg_open3) / (d["open3_att"] + prior_attempts)
-    d["cns_three_ratio"] = _div(d["cns_three_attempts"], d["three_attempts"]).fillna(0.0)
+    d["cns_three_ratio"] = _div(d["cns_three_attempts"], d["three_attempts"]).fillna(0.0).clip(0.0, 1.0)
 
     # Smooth continuous components: all evaluate to 0.0 for a 0-3PA non-shooter
-    d["expected_open_3pm_pg"] = d["three_pa_pg"] * d["open3_pct_shrunk"]
-    shoot_gate = d["three_zone_att"] / (d["three_zone_att"] + gate_k)
+    d["expected_open_3pm_pg"] = d["three_pa_pg_shrunk"] * d["open3_pct_shrunk"]
+    shoot_gate = d["three_attempts"] / (d["three_attempts"] + gate_k)
 
     c_vol = np.log1p(d["expected_open_3pm_pg"])
     c_acc = shoot_gate * d["open3_pct_shrunk"]
@@ -311,11 +319,86 @@ def build_shooter_gravity(
     d["three_pct"] = _div(d["three_mades"], d["three_attempts"])
 
     cols = [
-        "player_id", "player_name", "team_name", "games_played", "three_zone_att",
-        "three_pa_pg", "three_pct", "open3_att", "open3_pct", "open3_pct_shrunk",
-        "cns_three_ratio", "expected_open_3pm_pg", "shooter_gravity_index",
+        "player_id", "player_name", "team_name", "games_played", "three_attempts",
+        "three_pa_pg", "three_pa_pg_shrunk", "three_pct", "open3_att", "open3_pct",
+        "open3_pct_shrunk", "cns_three_ratio", "expected_open_3pm_pg", "shooter_gravity_index",
     ]
     return d[cols].sort_values("shooter_gravity_index", ascending=False).reset_index(drop=True)
+
+
+def subtract_tracking_games(
+    shots_ps: pd.DataFrame,
+    matches_dir: Path = MATCHES_DIR,
+    aliases: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Subtract shots and games played from the held-out tracking matches for strictly out-of-sample gravity.
+
+    Removes any in-sample overlap between the 293-game season aggregates and the 10 tracking matches
+    by deducting each player's 3-point shooting counts and games appeared in `matches_dir`.
+    """
+    amap = (
+        dict(zip(aliases["player_id"].astype(int), aliases["canonical_player_id"].astype(int)))
+        if aliases is not None and not aliases.empty
+        else {}
+    )
+    per_player: dict[int, dict[str, int]] = {}
+    if matches_dir.is_dir():
+        for gdir in sorted(p for p in matches_dir.iterdir() if p.is_dir()):
+            ev_path = gdir / f"{gdir.name}_dynamic_events.json"
+            if not ev_path.is_file():
+                continue
+            with open(ev_path, encoding="utf-8") as f:
+                ev = json.load(f)
+            appeared: set[int] = set()
+            for poss in ev.get("possessions", []):
+                for key in ("offPlayerIds", "defPlayerIds"):
+                    for pid in poss.get(key) or []:
+                        appeared.add(amap.get(int(pid), int(pid)))
+            for s in ev.get("shots", []):
+                pid = amap.get(int(s["shooterId"]), int(s["shooterId"]))
+                appeared.add(pid)
+                if not s.get("three"):
+                    continue
+                rec = per_player.setdefault(
+                    pid,
+                    {"gp": 0, "three_attempts": 0, "three_mades": 0,
+                     "contested_three_attempts": 0, "contested_three_mades": 0, "cns_three_attempts": 0},
+                )
+                rec["three_attempts"] += 1
+                made = int(bool(s.get("outcome")))
+                rec["three_mades"] += made
+                contested = bool(s.get("contested")) if s.get("contested") is not None else (
+                    s.get("contestLevel") not in ("open", "light")
+                )
+                if contested:
+                    rec["contested_three_attempts"] += 1
+                    rec["contested_three_mades"] += made
+                cns = bool(s.get("catchAndShoot")) or (s.get("shotType") == "catchAndShoot")
+                if cns:
+                    rec["cns_three_attempts"] += 1
+            for pid in appeared:
+                rec = per_player.setdefault(
+                    pid,
+                    {"gp": 0, "three_attempts": 0, "three_mades": 0,
+                     "contested_three_attempts": 0, "contested_three_mades": 0, "cns_three_attempts": 0},
+                )
+                rec["gp"] += 1
+
+    out = shots_ps.copy()
+    for col in ("games_played", "three_attempts", "three_mades",
+                "contested_three_attempts", "contested_three_mades", "cns_three_attempts"):
+        if col in out.columns:
+            out[col] = out[col].astype(float)
+    for idx_r, r in out.iterrows():
+        rec = per_player.get(int(r["player_id"]))
+        if not rec:
+            continue
+        out.at[idx_r, "games_played"] = max(0.0, float(r["games_played"]) - rec["gp"])
+        for col in ("three_attempts", "three_mades",
+                    "contested_three_attempts", "contested_three_mades", "cns_three_attempts"):
+            if col in out.columns:
+                out.at[idx_r, col] = max(0.0, float(r[col]) - rec[col])
+    return out
 
 
 # Backwards-compatible alias
@@ -394,6 +477,7 @@ def main(
     agg_dir: Path = AGG_DIR,
     alias_path: Path = ALIAS_PATH,
     out_dir: Path = OUT_DIR,
+    matches_dir: Path = MATCHES_DIR,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 220, "display.max_columns", 30)
@@ -413,23 +497,43 @@ def main(
     picks_ps = player_season_view("picks", aliases, agg_dir=agg_dir)
     gravity = build_shooter_gravity(shots_ps)
     gdict = gravity_dict(gravity)
+
+    # Strictly out-of-sample leave-10-games-out gravity for tracking feature joins (zero in-sample leakage)
+    shots_lo10 = subtract_tracking_games(shots_ps, matches_dir=matches_dir, aliases=aliases)
+    gravity_lo10 = build_shooter_gravity(shots_lo10)
+    gdict_lo10 = gravity_dict(gravity_lo10)
+
     matrix = pnr_matrix(picks_ps)
 
     wide = build_clean_wide(aliases, gravity, agg_dir=agg_dir)
     wide.to_parquet(out_dir / "acb_clean_aggregates.parquet", index=False)
     matrix.to_parquet(out_dir / "acb_pnr_coverage_matrix.parquet", index=False)
     (out_dir / "shooter_gravity.json").write_text(json.dumps(gdict), encoding="utf-8")
+    (out_dir / "shooter_gravity_lo10.json").write_text(json.dumps(gdict_lo10), encoding="utf-8")
 
-    zero_3pa = gravity[gravity["three_zone_att"] == 0]
+    # Compare full-season vs leave-10-games-out gravity
+    g_full_i = gravity.set_index("player_id")["shooter_gravity_index"]
+    g_lo_i = gravity_lo10.set_index("player_id")["shooter_gravity_index"]
+    common = g_full_i.index.intersection(g_lo_i.index)
+    r_lo = float(np.corrcoef(g_full_i.loc[common], g_lo_i.loc[common])[0, 1]) if len(common) > 2 else np.nan
+    mad_lo = float((g_full_i.loc[common] - g_lo_i.loc[common]).abs().mean()) if len(common) else np.nan
+
+    zero_3pa = gravity[gravity["three_attempts"] == 0]
     print(
         f"\nSaved: acb_clean_aggregates.parquet {wide.shape}, matrix {matrix.shape}, "
-        f"continuous gravity {len(gdict)} players (0-3PA players={len(zero_3pa)}, "
-        f"max score={zero_3pa['shooter_gravity_index'].max() if len(zero_3pa) else 0.0:.2f})"
+        f"season gravity {len(gdict)} players (0-3PA={len(zero_3pa)}, "
+        f"max={zero_3pa['shooter_gravity_index'].max() if len(zero_3pa) else 0.0:.2f}), "
+        f"leave-10-out gravity {len(gdict_lo10)} players (r={r_lo:.5f}, mean|diff|={mad_lo:.2f})"
     )
-    print("\n== Top-10 Continuous shooter_gravity_index ==")
-    print(gravity.head(10)[["player_name", "team_name", "games_played", "three_pa_pg", "open3_pct_shrunk", "cns_three_ratio", "shooter_gravity_index"]].round(3).to_string(index=False))
+    print("\n== Top-10 Continuous shooter_gravity_index (Season, GP+5 shrunk) ==")
+    print(
+        gravity.head(10)[
+            ["player_name", "team_name", "games_played", "three_attempts", "three_pa_pg_shrunk",
+             "open3_pct_shrunk", "cns_three_ratio", "shooter_gravity_index"]
+        ].round(3).to_string(index=False)
+    )
     print("\n== Bottom-5 (non-shooting interiors sanity check) ==")
-    print(gravity.tail(5)[["player_name", "team_name", "games_played", "three_zone_att", "shooter_gravity_index"]].round(3).to_string(index=False))
+    print(gravity.tail(5)[["player_name", "team_name", "games_played", "three_attempts", "shooter_gravity_index"]].round(3).to_string(index=False))
 
 
 if __name__ == "__main__":

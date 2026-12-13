@@ -30,6 +30,7 @@ EXPECTED_OUTPUTS = [
     PROCESSED_DIR / "acb_clean_aggregates.parquet",
     PROCESSED_DIR / "acb_pnr_coverage_matrix.parquet",
     PROCESSED_DIR / "shooter_gravity.json",
+    PROCESSED_DIR / "shooter_gravity_lo10.json",
     PROCESSED_DIR / "picks_spatial_features.parquet",
     PROCESSED_DIR / "model_predictions.parquet",
     PROCESSED_DIR / "shap_summary.parquet",

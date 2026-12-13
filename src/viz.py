@@ -31,28 +31,28 @@ C_TEAL = "#009E73"
 C_AMBER = "#E69F00"
 C_GREY = "#595959"
 
-HOOP_X = 41.75
+HOOP_X = 40.75            # exact SkillCorner FIBA hoop centre (aligned with mplbasketball FIBA rim)
 POST_FRAMES = 25          # +1.0 s displacement arrows for visual storytelling on Fig 1
 GRAVITY_HIGH_THR = 70.0   # top tertile of qualified ACB PnR handlers (continuous 0-100 scale)
 
 FEAT_LABELS = {
-    "offball_spacing_mean_dist": "Off-Ball Spacing (Mean Dist.)",
+    "offball_spacing_mean_dist": "Off-Ball Spacing Mean Dist. (ft)",
     "handler_screener_dist": "Handler–Screener Distance (ft)",
-    "scr_def_dist": "Screener–Defender Distance",
-    "scr_def_drop_depth": "Screener Drop Depth (neg. = deep)",
+    "scr_def_dist": "Screener–Defender Distance (ft)",
+    "scr_def_drop_depth": "Screener Drop Depth (ft, neg.=deep)",
     "shotClock": "Remaining Shot Clock (s)",
-    "bhr_def_dist": "Handler–Defender Distance",
-    "bhr_def_screen_margin": "Handler Def. Screen Margin",
-    "handler_approach_speed": "Pre-Screen Approach Speed",
-    "scrDefType_soft": "Screener Coverage: Soft",
-    "effective_help_cost": "Effective Help Cost",
+    "bhr_def_dist": "Handler–Defender Distance (ft)",
+    "bhr_def_screen_margin": "Handler Def. Screen Margin (ft)",
+    "handler_approach_speed": "Pre-Screen Approach Speed (ft/s)",
+    "effective_help_cost": "Effective Help Cost (grav/ft)",
     "screen_angle_deg": "Screen Angle (deg)",
-    "offball_guarding_dist": "Off-Ball Guarding Distance",
-    "help_defender_gravity": "Help-Defender Shooter Gravity",
-    "offball_gravity_mean": "Mean Off-Ball Gravity",
-    "dist_to_basket": "Handler Distance to Basket",
-    "min_help_dist": "Min. Help Distance to Lane",
-    "offball_spacing_hull_area": "Off-Ball Convex Hull Area",
+    "offball_guarding_dist": "Off-Ball Guarding Distance (ft)",
+    "help_defender_gravity": "Help-Defender Gravity (0–100)",
+    "offball_gravity_mean": "Mean Off-Ball Gravity (0–100)",
+    "dist_to_basket": "Handler Distance to Basket (ft)",
+    "min_help_dist": "Min. Help Distance to Lane (ft)",
+    "offball_spacing_hull_area": "Off-Ball Convex Hull Area (ft²)",
+    "scrDefType_soft": "Screener Coverage: Soft",
     "bhrDefType_switch": "Handler Coverage: Switch",
     "scrDefType_switch": "Screener Coverage: Switch",
     "scrDefType_show": "Screener Coverage: Show",
@@ -169,7 +169,7 @@ def draw_play_panel(
     off_team = home_name if off_side == "home" else away_name
     def_team = away_name if off_side == "home" else home_name
 
-    # Flip coordinates when attacking +x so both half-courts consistently attack left hoop (-41.75, 0)
+    # Flip coordinates when attacking +x so both half-courts consistently attack left hoop (-40.75, 0)
     flip = -1.0 if float(play["attack_hoop_x"]) > 0 else 1.0
     t_xy = lambda xy: np.array([flip * xy[0], flip * xy[1]], dtype=float)
 
@@ -238,19 +238,19 @@ def draw_play_panel(
                         zorder=5,
                     )
 
-            size, fc, ec, lw_m = 210, base_col, "white", 1.2
+            size, fc, ec, lw_m = 155, base_col, "white", 1.1
             if pid == handler_id:
-                size, fc, ec, lw_m = 270, C_DARK_BLUE, C_AMBER, 2.2
+                size, fc, ec, lw_m = 205, C_DARK_BLUE, C_AMBER, 2.0
             elif pid == screener_id:
-                size, ec, lw_m = 240, "#111111", 1.8
+                size, ec, lw_m = 180, "#111111", 1.6
             elif pid == help_def_id:
-                ec, lw_m = "#111111", 2.0
+                ec, lw_m = "#111111", 1.8
             elif pid == help_att_id:
-                ec, lw_m = C_TEAL, 2.2
+                ec, lw_m = C_TEAL, 2.0
 
             ax.scatter(p0[0], p0[1], s=size, c=fc, edgecolors=ec, linewidths=lw_m, zorder=6)
             label_txt = jrs if jrs else roster.get(pid, ("", ""))[1]
-            ax.text(p0[0], p0[1], label_txt, color="white", fontsize=7.5, fontweight="bold", ha="center", va="center", zorder=7)
+            ax.text(p0[0], p0[1], label_txt, color="white", fontsize=6.9, fontweight="bold", ha="center", va="center", zorder=7)
 
     # Help defender -> guarded shooter gravity callout with real surname
     if help_def_id in dfn0 and help_att_id in off0:
@@ -327,7 +327,7 @@ def make_fig1(
         plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_BLUE,
                    markeredgecolor="#111111", markeredgewidth=1.5, markersize=9, label="Screener / Offense"),
         plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_BLUE,
-                   markeredgecolor=C_TEAL, markeredgewidth=2.2, markersize=9, label="Marked perimeter shooter"),
+                   markeredgecolor=C_TEAL, markeredgewidth=2.0, markersize=8.5, label="Nearest attacker to help defender"),
         plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_VERMILION,
                    markeredgecolor="white", markersize=9, label="Defense (black ring = help)"),
         plt.Line2D([0], [0], color=C_AMBER, lw=2, ls="-", label="Screen angle geometry"),
@@ -399,7 +399,7 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
     w_bar = 0.34
     rng = np.random.default_rng(42)
 
-    ppp_high, ppp_low, n_high, n_low = [], [], [], []
+    ppp_high, ppp_low, pooled_vals, n_high, n_low = [], [], [], [], []
     for i, c in enumerate(covs):
         sub = h[h[f"picks_handler_picks_vs_{c}"] >= 15].copy()
         sub["ppp"] = sub[f"picks_handler_points_vs_{c}"] / sub[f"picks_handler_picks_vs_{c}"]
@@ -407,6 +407,7 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
         g_lo = sub[~sub["grav_high"]]
         ppp_high.append(g_hi[f"picks_handler_points_vs_{c}"].sum() / g_hi[f"picks_handler_picks_vs_{c}"].sum())
         ppp_low.append(g_lo[f"picks_handler_points_vs_{c}"].sum() / g_lo[f"picks_handler_picks_vs_{c}"].sum())
+        pooled_vals.append(sub[f"picks_handler_points_vs_{c}"].sum() / sub[f"picks_handler_picks_vs_{c}"].sum())
         n_high.append(len(g_hi))
         n_low.append(len(g_lo))
 
@@ -430,11 +431,9 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
         edgecolor="#9A6700", lw=0.8, label=f"Other Handlers (index < {int(GRAVITY_HIGH_THR)})", zorder=2,
     )
 
-    mat_h = mat[(mat["role"] == "handler") & (mat["dimension"] == "coverage")].set_index("bucket")
-    pooled_vals = [float(mat_h.loc[c, "ppp_pooled"]) for c in covs]
     ax2.scatter(
         x, pooled_vals, color=C_TEAL, marker="D", s=48, edgecolors="white", linewidths=0.7,
-        label="ACB Pooled Mean (293 games)", zorder=5,
+        label="ACB Pooled Mean (same >=15 filter)", zorder=5,
     )
 
     label_bbox = dict(boxstyle="round,pad=0.14", fc="white", ec="none", alpha=0.85)
@@ -460,21 +459,23 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
         s_sh = top_s["acoe_shrunk_pp"] * 100 if "acoe_shrunk_pp" in top_s else top_s["acoe_per_pick"] * 100
         h_short = f"{top_h['player_name'].split()[0][0]}. {top_h['player_name'].split()[-1]}"
         s_short = f"{top_s['player_name'].split()[0][0]}. {top_s['player_name'].split()[-1]}"
+        h_k = top_h["eb_shrink_k"] if "eb_shrink_k" in top_h else 60.0
+        s_k = top_s["eb_shrink_k"] if "eb_shrink_k" in top_s else 60.0
         acoe_note = (
-            f"10-Game Shrunk ACOE (>=15 picks, k=15):\n"
-            f"Handler: {h_short} ({h_sh:+.1f} pp/pick; raw {top_h['acoe_per_pick'] * 100:+.1f})\n"
-            f"Screener: {s_short} ({s_sh:+.1f} pp/pick; raw {top_s['acoe_per_pick'] * 100:+.1f})"
+            f"10-Game EB ACOE (>=15 picks, PoC):\n"
+            f"Handler (k*={h_k:.0f}): {h_short} ({h_sh:+.1f} pp; raw {top_h['acoe_per_pick'] * 100:+.1f})\n"
+            f"Screener (k*={s_k:.0f}): {s_short} ({s_sh:+.1f} pp; raw {top_s['acoe_per_pick'] * 100:+.1f})"
         )
         ax2.text(
-            0.02, 0.98, acoe_note, transform=ax2.transAxes, fontsize=7.0, ha="left", va="top",
-            color="#222222", bbox=dict(boxstyle="round,pad=0.30", fc="white", ec="#CCCCCC", lw=0.8, alpha=0.94),
+            0.015, 0.985, acoe_note, transform=ax2.transAxes, fontsize=6.6, ha="left", va="top",
+            color="#222222", bbox=dict(boxstyle="round,pad=0.28", fc="white", ec="#CCCCCC", lw=0.8, alpha=0.94),
             zorder=8,
         )
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(cov_labels, fontsize=9.5, fontweight="bold")
     ax2.set_ylabel("Handler Points per Pick (PPP)", fontsize=9.5, fontweight="bold")
-    ax2.set_ylim(0.0, 1.48)
+    ax2.set_ylim(0.0, 1.54)
     ax2.set_title(
         "B. ACB 2025/26 PnR Efficiency by Coverage & Gravity (293 Games)",
         fontsize=9.8, fontweight="bold", pad=10, loc="left",
@@ -483,7 +484,7 @@ def make_fig2(proc_dir: Path = PROC_DIR, out_dir: Path = OUT_DIR) -> None:
     ax2.set_axisbelow(True)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
-    ax2.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#DDDDDD", fontsize=7.5)
+    ax2.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#DDDDDD", fontsize=6.8)
 
     fig.tight_layout(w_pad=2.4)
     out = out_dir / "fig2_model_shap_and_acb_matrix.png"

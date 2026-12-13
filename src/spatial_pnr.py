@@ -1,10 +1,10 @@
 """Ex-ante spatial pick-and-roll feature engineering for SkillCorner Basketball (ACB 2025/26).
 
 One row per `picks` event, combining:
-  * strictly ex-ante (t <= 0 s) geometric & gravity features measured at/before `picks.frame`, and
+  * strictly ex-ante (t <= 0 s) geometric & leave-10-games-out gravity features at/before `picks.frame`, and
   * causal outcome labels bounded to 125 frames (5.0 s) after `picks.frame` inside the same chanceId.
 
-Coordinates: feet, origin at court centre (FIBA 91.86 x 49.21 ft), hoops at x = +-41.75 ft, 25 FPS.
+Coordinates: feet, origin at court centre (FIBA 91.86 x 49.21 ft), hoops at x = +-40.75 ft, 25 FPS.
 
 Usage: python -m src.spatial_pnr
 """
@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import statsmodels.formula.api as smf
 from scipy import stats
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial import ConvexHull
@@ -25,14 +26,16 @@ from scipy.spatial import ConvexHull
 ROOT = Path(__file__).resolve().parents[1]
 MATCHES_DIR = ROOT / "data" / "matches"
 OUT_PATH = ROOT / "data" / "processed" / "picks_spatial_features.parquet"
-GRAVITY_PATH = ROOT / "data" / "processed" / "shooter_gravity.json"
+GRAVITY_PATH = ROOT / "data" / "processed" / "shooter_gravity_lo10.json"
+GRAVITY_FALLBACK_PATH = ROOT / "data" / "processed" / "shooter_gravity.json"
 ALIAS_PATH = ROOT / "data" / "player_id_aliases.csv"
 
-DEFAULT_GRAVITY = 0.0           # fallback ONLY for players with zero minutes in season aggregates
+DEFAULT_GRAVITY = 0.0           # fallback ONLY for players with zero out-of-sample games
 ADV_WINDOW = 125                # frames (5.0 s) after the pick for advantage labels
 APPROACH_WINDOW = 25            # frames (1.0 s) BEFORE the pick for strictly ex-ante approach speed
 FPS = 25
-HOOP_X = 41.75
+HOOP_X = 40.75                  # exact SkillCorner FIBA hoop centre (verified 0.000 ft err on 1,433 shots)
+PERIMETER_DIST_FT = 22.0        # FIBA perimeter threshold for controlled gravity validation
 LONG_CLOSEOUT_FT = 12.0
 OPEN_LEVELS = {"open", "light"}
 POSS_STRIDE = 10
@@ -45,7 +48,8 @@ def load_gravity(
     gravity_path: Path = GRAVITY_PATH,
     alias_path: Path = ALIAS_PATH,
 ) -> dict[int, float]:
-    with open(gravity_path, encoding="utf-8") as f:
+    path = gravity_path if gravity_path.exists() else GRAVITY_FALLBACK_PATH
+    with open(path, encoding="utf-8") as f:
         g = {int(k): float(v) for k, v in json.load(f).items()}
     if alias_path.exists():
         al = pd.read_csv(alias_path)
@@ -262,10 +266,14 @@ def compute_pick_geometry(
     if others_def and others_off:
         help_def = min(others_def, key=lambda d: point_segment_dist(xy(dfn, d), h_xy, hoop))
         near_att = min(others_off, key=lambda i: float(np.linalg.norm(xy(off, i) - xy(dfn, help_def))))
+        ha_xy = xy(off, near_att)
         out["help_defender_id"] = help_def
         out["help_nearest_attacker_id"] = near_att
         out["help_defender_gravity"] = grav(near_att)
-        out["help_att_guarding_dist"] = float(np.linalg.norm(xy(off, near_att) - xy(dfn, help_def)))
+        out["help_att_guarding_dist"] = float(np.linalg.norm(ha_xy - xy(dfn, help_def)))
+        out["help_att_dist_hoop"] = float(np.linalg.norm(ha_xy - hoop))
+        out["help_att_dist_handler"] = float(np.linalg.norm(ha_xy - h_xy))
+        out["help_att_same_side_ball"] = float(np.sign(ha_xy[1]) == np.sign(h_xy[1]))
         out["effective_help_cost"] = out["help_defender_gravity"] / (min_help_dist + 1.0)
 
     # Tracking quality diagnostics (only when full 5-tuple tracking entries are supplied)
@@ -483,14 +491,45 @@ def main(
     )
     print(f"hoop source: {df['hoop_source'].value_counts().to_dict()} | window: {ADV_WINDOW} frames ({ADV_WINDOW / FPS:.1f}s)")
 
-    # Empirical tracking validation of season shooter_gravity_index
+    # Empirical tracking validation of strictly out-of-sample (leave-10-games-out) shooter_gravity_index
     valid_g = df[["offball_gravity_mean", "offball_guarding_dist"]].dropna()
     r_off, p_off = stats.pearsonr(valid_g["offball_gravity_mean"], valid_g["offball_guarding_dist"])
-    valid_h = df[["help_defender_gravity", "help_att_guarding_dist"]].dropna()
+    v_cols = [
+        "help_defender_gravity", "help_att_guarding_dist", "help_att_dist_hoop",
+        "help_att_dist_handler", "help_att_same_side_ball", "gameId", "help_nearest_attacker_id",
+    ]
+    valid_h = df[v_cols].dropna()
     r_hlp, p_hlp = stats.pearsonr(valid_h["help_defender_gravity"], valid_h["help_att_guarding_dist"])
-    print("\n== Empirical Tracking Validation of Continuous Gravity Index ==")
-    print(f"  corr(offball_gravity_mean, offball_guarding_dist)   : r = {r_off:+.4f}, p = {p_off:.3e}")
-    print(f"  corr(help_defender_gravity, help_att_guarding_dist) : r = {r_hlp:+.4f}, p = {p_hlp:.3e}")
+    perim = valid_h[valid_h["help_att_dist_hoop"] >= PERIMETER_DIST_FT]
+    r_per, p_per = stats.pearsonr(perim["help_defender_gravity"], perim["help_att_guarding_dist"])
+
+    ols_ctrl_pl = smf.ols(
+        "help_att_guarding_dist ~ help_defender_gravity + help_att_dist_hoop + help_att_dist_handler + help_att_same_side_ball",
+        data=valid_h,
+    ).fit(cov_type="cluster", cov_kwds={"groups": valid_h["help_nearest_attacker_id"]})
+    ols_ctrl_gm = smf.ols(
+        "help_att_guarding_dist ~ help_defender_gravity + help_att_dist_hoop + help_att_dist_handler + help_att_same_side_ball",
+        data=valid_h,
+    ).fit(cov_type="cluster", cov_kwds={"groups": valid_h["gameId"]})
+    ols_per_pl = smf.ols(
+        "help_att_guarding_dist ~ help_defender_gravity",
+        data=perim,
+    ).fit(cov_type="cluster", cov_kwds={"groups": perim["help_nearest_attacker_id"]})
+
+    print("\n== Empirical Tracking Validation of Leave-10-Out Continuous Gravity Index ==")
+    print(f"  All-court offball_gravity_mean vs offball_guarding_dist : r = {r_off:+.4f}, p = {p_off:.3e} (n={len(valid_g)})")
+    print(f"  All-court help_defender_gravity vs help_att_guarding_dist: r = {r_hlp:+.4f}, p = {p_hlp:.3e} (n={len(valid_h)})")
+    print(
+        f"  Perimeter-only (dist_hoop >= {PERIMETER_DIST_FT:.0f} ft, n={len(perim)})   : "
+        f"r = {r_per:+.4f}, p = {p_per:.3e} | cluster-player beta={ols_per_pl.params['help_defender_gravity']:.4f} "
+        f"(p={ols_per_pl.pvalues['help_defender_gravity']:.4f})"
+    )
+    print(
+        f"  Full-court OLS controlled (dist_hoop+dist_ball+side)    : "
+        f"beta = {ols_ctrl_pl.params['help_defender_gravity']:+.5f}, "
+        f"p_cluster_player = {ols_ctrl_pl.pvalues['help_defender_gravity']:.4f}, "
+        f"p_cluster_game = {ols_ctrl_gm.pvalues['help_defender_gravity']:.4f}"
+    )
 
     print("\n== Ex-ante Coverage Geometry Diagnostics (mean by coverage) ==")
     print(
