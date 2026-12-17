@@ -4,7 +4,7 @@
 
 ## Executive Summary
 
-Traditional pick-and-roll (PnR) coverage tables (`over`, `under`, `switch`) report final scoring while hiding the pre-screen spacing that creates or kills an advantage. Bridging SkillCorner 25 FPS tracking from 10 Liga Endesa ACB 2025/26 games with 293-game season aggregates, we ask: **how do strictly ex-ante screen geometry and shooter gravity govern PnR advantage across coverages?** We deliver a pure ex-ante spatial model (`xPnR`), Empirical-Bayes **Advantage Created Over Expected (`ACOE`)**, and an out-of-sample `shooter_gravity_index`, packaged as `acb-spatial-pnr`.
+Standard pick-and-roll (PnR) coverage tables (`over`, `under`, `switch`) report points scored while hiding the floor spacing that exists before the screen is set. Combining SkillCorner 25 FPS tracking from 10 Liga Endesa ACB 2025/26 games with 293-game season aggregates, we ask: **how do pre-screen geometry and shooter gravity shape PnR advantage across coverages?** We release `acb-spatial-pnr`, an open-source Python package containing a strictly pre-screen spatial model (`xPnR`), an out-of-sample `shooter_gravity_index`, and an illustrative Empirical-Bayes **Advantage Created Over Expected (`ACOE`)** framework.
 
 ## Methodology
 
