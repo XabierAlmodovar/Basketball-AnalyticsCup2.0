@@ -1,6 +1,6 @@
 # Geometry of Advantage: Ex-Ante Pick-and-Roll Spacing, Out-of-Sample Gravity, and Empirical-Bayes ACOE in Liga ACB 2025/26
 
-**Authors:** Xabier Almodóvar and Unai Maguregui  
+**Authors:** Unai Maguregui and Xabier Almodovar  
 
 ## Executive Summary
 
