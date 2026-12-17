@@ -1,5 +1,7 @@
 # Geometry of Advantage: Ex-Ante Pick-and-Roll Spacing, Out-of-Sample Gravity, and Empirical-Bayes ACOE in Liga ACB 2025/26
 
+**Authors:** Xabier Almodóvar and Unai Maguregui  
+
 ## Executive Summary
 
 Traditional pick-and-roll (PnR) coverage tables (`over`, `under`, `switch`) report final scoring while hiding the pre-screen spacing that creates or kills an advantage. Bridging SkillCorner 25 FPS tracking from 10 Liga Endesa ACB 2025/26 games with 293-game season aggregates, we ask: **how do strictly ex-ante screen geometry and shooter gravity govern PnR advantage across coverages?** We deliver a pure ex-ante spatial model (`xPnR`), Empirical-Bayes **Advantage Created Over Expected (`ACOE`)**, and an out-of-sample `shooter_gravity_index`, packaged as `acb-spatial-pnr`.
